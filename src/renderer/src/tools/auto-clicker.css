@@ -111,3 +111,37 @@
   color: #ad2525;
   font-size: 13px;
 }
+
+.click-history { margin-top: 16px; }
+
+.click-history-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.click-history-heading h2 { margin: 0; font-size: 17px; }
+
+.click-history-heading p, .click-history-empty {
+  color: #475672;
+  font-size: 13px;
+}
+
+.click-history-empty { padding: 9px 0 4px; }
+
+.click-history table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+
+.click-history th, .click-history td {
+  padding: 6px 4px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: left;
+}
+
+.click-history th { color: #475672; }

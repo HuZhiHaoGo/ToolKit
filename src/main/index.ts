@@ -7,7 +7,11 @@ import toolkitIcon from '../../logo/银灰色工具箱图标.ico?asset&asarUnpac
 let window: BrowserWindow | null = null
 let tray: Tray | undefined
 
-const clicker = new AutoClicker(onClickerState, () => app.quit())
+const clicker = new AutoClicker(onClickerState, () => app.quit(), (record) => {
+  if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+    window.webContents.send(clickerChannels.clicked, record)
+  }
+})
 
 function showWindow(): void {
   if (window && !window.isDestroyed()) window.show()
@@ -52,7 +56,7 @@ async function createWindow(): Promise<void> {
   const mainWindow = new BrowserWindow({
     title: 'ToolKit 工具箱',
     width: 850,
-    height: 590,
+    height: 710,
     minWidth: 555,
     minHeight: 510,
     icon: nativeImage.createFromPath(toolkitIcon),
@@ -92,6 +96,10 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle(clickerChannels.getState, (event) => {
     checkSender(event)
     return clicker.state
+  })
+  ipcMain.handle(clickerChannels.getHistory, (event) => {
+    checkSender(event)
+    return clicker.history
   })
   ipcMain.handle(clickerChannels.start, (event, settings: unknown) => {
     checkSender(event)

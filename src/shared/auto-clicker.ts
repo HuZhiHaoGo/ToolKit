@@ -5,6 +5,14 @@ export interface ClickSettings {
 }
 
 export const defaultClickSettings: ClickSettings = { intervalSeconds: 30, x: 1275, y: 740 }
+export const clickHistoryLimit = 10
+
+export interface ClickRecord {
+  id: number
+  timestamp: number
+  x: number
+  y: number
+}
 
 export type ClickerState =
   | { status: 'loading' | 'starting' | 'running' }
@@ -13,14 +21,18 @@ export type ClickerState =
 
 export interface ClickerApi {
   getState(): Promise<ClickerState>
+  getHistory(): Promise<ClickRecord[]>
   start(settings: ClickSettings): Promise<void>
   onState(listener: (state: ClickerState) => void): () => void
+  onClick(listener: (record: ClickRecord) => void): () => void
 }
 
 export const clickerChannels = {
   getState: 'auto-clicker:get-state',
+  getHistory: 'auto-clicker:get-history',
   start: 'auto-clicker:start',
-  state: 'auto-clicker:state'
+  state: 'auto-clicker:state',
+  clicked: 'auto-clicker:clicked'
 } as const
 
 export function validateSettings(settings: ClickSettings): string | undefined {

@@ -28,7 +28,8 @@ internal static class AutoClicker
     private const int KeyExtended = 0x01;
     private const int MouseInjected = 0x01;
     private const int KeyInjected = 0x10;
-    private const int MouseTolerance = 10;
+    private const int MouseTolerance = 50;
+    private const uint ControlReleaseCheckMilliseconds = 50;
     private const uint Move = 0x0001;
     private const uint LeftDown = 0x0002;
     private const uint LeftUp = 0x0004;
@@ -43,6 +44,7 @@ internal static class AutoClicker
     private static int intervalMilliseconds;
     private static long nextClickAt;
     private static int heldControls;
+    private static bool checkingControlRelease;
     private static Point target;
     private static Point mouseOrigin;
     private static bool firstClickFinished;
@@ -138,8 +140,8 @@ internal static class AutoClicker
         target = position;
         intervalMilliseconds = seconds * 1000;
         firstClickFinished = false;
-        heldControls = (GetAsyncKeyState(LeftControlKey) < 0 ? LeftControl : 0) |
-            (GetAsyncKeyState(RightControlKey) < 0 ? RightControl : 0);
+        heldControls = ReadHeldControls();
+        checkingControlRelease = false;
         if (heldControls == 0 && !ScheduleNextClick()) return;
         Console.WriteLine("started");
     }
@@ -167,6 +169,8 @@ internal static class AutoClicker
     private static void RunDueClick()
     {
         StopTimer();
+        if (PauseForSystemControl()) return;
+
         long remaining = nextClickAt - Clock.ElapsedMilliseconds;
         // Windows can still deliver a queued timer message after it was cancelled.
         if (remaining > 0)
@@ -201,6 +205,8 @@ internal static class AutoClicker
         {
             mouseOrigin = target;
             firstClickFinished = true;
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "clicked {0} {1} {2}",
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), target.X, target.Y));
             return;
         }
 
@@ -253,14 +259,14 @@ internal static class AutoClicker
             switch (message.ToInt32())
             {
                 case MouseMove:
-                    if (heldControls == 0 && IsOutsideTolerance(Marshal.ReadInt32(data, 0), Marshal.ReadInt32(data, 4)))
+                    if (IsOutsideTolerance(Marshal.ReadInt32(data, 0), Marshal.ReadInt32(data, 4)) && !PauseForSystemControl())
                         Interrupt();
                     break;
                 case LeftButtonDown:
                 case RightButtonDown:
                 case MiddleButtonDown:
                 case ExtraButtonDown:
-                    Interrupt();
+                    if (!PauseForSystemControl()) Interrupt();
                     break;
             }
         }
@@ -280,8 +286,7 @@ internal static class AutoClicker
         // KBDLLHOOKSTRUCT flags follow vkCode and scanCode.
         if (code == 0 && intervalMilliseconds != 0)
         {
-            int flags = Marshal.ReadInt32(data, 8);
-            if ((flags & KeyInjected) == 0) HandleKey(message.ToInt32(), Marshal.ReadInt32(data, 0), flags);
+            HandleKey(message.ToInt32(), Marshal.ReadInt32(data, 0), Marshal.ReadInt32(data, 8));
         }
 
         return CallNextHookEx(IntPtr.Zero, code, message, data);
@@ -293,26 +298,59 @@ internal static class AutoClicker
         if (key == ControlKey) key = (flags & KeyExtended) != 0 ? RightControlKey : LeftControlKey;
         if (key != LeftControlKey && key != RightControlKey)
         {
-            if (pressed) Interrupt();
+            if (pressed && (flags & KeyInjected) == 0) Interrupt();
             return;
         }
 
         int control = key == LeftControlKey ? LeftControl : RightControl;
         if (pressed)
         {
+            // Ctrl can be synthesized by Windows or by keyboard remapping software.
+            checkingControlRelease = false;
             heldControls |= control;
             StopTimer();
         }
-        else if ((message == KeyUp || message == SystemKeyUp) && (heldControls & control) != 0)
+        else if ((message == KeyUp || message == SystemKeyUp) && ((heldControls & control) != 0 || checkingControlRelease))
         {
             heldControls &= ~control;
-            if (heldControls == 0 && !interrupted)
-            {
-                Point cursor;
-                if (GetPhysicalCursorPos(out cursor)) mouseOrigin = cursor;
-                ScheduleNextClick();
-            }
+            if (heldControls == 0 && !interrupted) ResumeAfterControl();
         }
+    }
+
+    private static int ReadHeldControls()
+    {
+        return (GetAsyncKeyState(LeftControlKey) < 0 ? LeftControl : 0) |
+            (GetAsyncKeyState(RightControlKey) < 0 ? RightControl : 0);
+    }
+
+    private static bool PauseForSystemControl()
+    {
+        if (heldControls != 0) return true;
+
+        // Check outside the keyboard callback, where the key state can already reflect the event.
+        if (ReadHeldControls() != 0)
+        {
+            if (!checkingControlRelease || timer == UIntPtr.Zero)
+            {
+                checkingControlRelease = true;
+                StopTimer();
+                StartTimer(ControlReleaseCheckMilliseconds);
+            }
+            return true;
+        }
+
+        if (!checkingControlRelease) return false;
+        ResumeAfterControl();
+        return true;
+    }
+
+    private static void ResumeAfterControl()
+    {
+        checkingControlRelease = false;
+        StopTimer();
+        Point cursor;
+        if (GetPhysicalCursorPos(out cursor)) mouseOrigin = cursor;
+        ScheduleNextClick();
     }
 
     private static void Interrupt()

@@ -1,16 +1,23 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { validateSettings, type ClickerState, type ClickSettings } from '../shared/auto-clicker'
+import { clickHistoryLimit, validateSettings, type ClickerState, type ClickRecord, type ClickSettings } from '../shared/auto-clicker'
 
 export class AutoClicker {
   private child?: ChildProcessWithoutNullStreams
   private deadline?: NodeJS.Timeout
+  private readonly records: ClickRecord[] = []
+  private nextRecordId = 1
   state: ClickerState = { status: 'loading' }
 
   constructor(
     private readonly onState: (state: ClickerState) => void,
-    private readonly onManualInput: () => void
+    private readonly onManualInput: () => void,
+    private readonly onClick: (record: ClickRecord) => void
   ) {}
+
+  get history(): readonly ClickRecord[] {
+    return this.records
+  }
 
   open(executable: string): void {
     if (process.platform !== 'win32') {
@@ -83,7 +90,25 @@ export class AutoClicker {
       case 'manual-input':
         this.onManualInput()
         break
+      default:
+        if (line.startsWith('clicked ')) this.recordClick(line)
     }
+  }
+
+  private recordClick(line: string): void {
+    const match = /^clicked (\d+) (-?\d+) (-?\d+)$/.exec(line)
+    if (!match || this.state.status !== 'running') return
+
+    const [, timestampText, xText, yText] = match
+    const timestamp = Number(timestampText)
+    const x = Number(xText)
+    const y = Number(yText)
+    if (!Number.isFinite(new Date(timestamp).getTime()) || !Number.isSafeInteger(x) || !Number.isSafeInteger(y)) return
+
+    const record = { id: this.nextRecordId++, timestamp, x, y }
+    this.records.push(record)
+    if (this.records.length > clickHistoryLimit) this.records.shift()
+    this.onClick(record)
   }
 
   private setState(state: ClickerState): void {

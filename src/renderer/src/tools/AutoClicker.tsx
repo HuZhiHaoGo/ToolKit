@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { defaultClickSettings, validateSettings, type ClickerState } from '../../../shared/auto-clicker'
+import { ClickHistory } from './ClickHistory'
 import './auto-clicker.css'
 
 const stateLabels = {
@@ -98,10 +99,11 @@ export function AutoClicker() {
           <button type="submit" disabled={state.status !== 'idle'} aria-live="polite">
             {stateLabels[state.status]}
           </button>
-          <p>开始后隐藏到通知区域。按住 Ctrl 暂停，松开后重新计时。</p>
+          <p>开始后隐藏到通知区域。按住 Ctrl 暂停，可点托盘图标查看记录。松开后重新计时。</p>
         </div>
         {error && <p className="error" role="alert">{error}</p>}
       </form>
+      <ClickHistory />
     </section>
   )
 }
