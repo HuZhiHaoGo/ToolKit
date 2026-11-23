@@ -38,7 +38,8 @@
     "files": ["out/main/**", "out/preload/**", "out/renderer/**"],
     "asarUnpack": ["out/main/chunks/*.ico"],
     "extraResources": [
-      { "from": "out/native/AutoClicker.exe", "to": "AutoClicker.exe" }
+      { "from": "out/native/AutoClicker.exe", "to": "AutoClicker.exe" },
+      { "from": "out/native/SubnetScan.exe", "to": "SubnetScan.exe" }
     ],
     "win": {
       "target": "portable",

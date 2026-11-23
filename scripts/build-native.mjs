@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 if (process.platform !== 'win32') {
-  throw new Error('The auto-clicker currently requires Windows.')
+  throw new Error('The native tools currently require Windows.')
 }
 
 const compiler = ['Framework64', 'Framework']
@@ -16,12 +16,14 @@ if (!compiler) {
 }
 
 const output = fileURLToPath(new URL('../out/native/', import.meta.url))
-const source = fileURLToPath(new URL('../native/AutoClicker.cs', import.meta.url))
 mkdirSync(output, { recursive: true })
 
-const { error, status } = spawnSync(compiler, [
-  '/nologo', '/optimize+', '/target:exe', `/out:${join(output, 'AutoClicker.exe')}`, source
-], { stdio: 'inherit' })
+for (const name of ['AutoClicker', 'SubnetScan']) {
+  const source = fileURLToPath(new URL(`../native/${name}.cs`, import.meta.url))
+  const { error, status } = spawnSync(compiler, [
+    '/nologo', '/optimize+', '/target:exe', `/out:${join(output, `${name}.exe`)}`, source
+  ], { stdio: 'inherit' })
 
-if (error) throw error
-if (status !== 0) process.exit(status ?? 1)
+  if (error) throw error
+  if (status !== 0) process.exit(status ?? 1)
+}

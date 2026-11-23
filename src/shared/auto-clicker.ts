@@ -19,12 +19,30 @@ export type ClickerState =
   | { status: 'idle'; message?: string }
   | { status: 'error'; message: string }
 
+export interface DailyClickSettings {
+  time: string
+  click: ClickSettings
+}
+
+export interface DailyClickState {
+  enabled: boolean
+  settings: DailyClickSettings | null
+  nextRunAt: number | null
+  message?: string
+}
+
+export type DailyClickChange = { ok: true; state: DailyClickState } | { ok: false; message: string }
+
 export interface ClickerApi {
   getState(): Promise<ClickerState>
   getHistory(): Promise<ClickRecord[]>
   start(settings: ClickSettings): Promise<void>
+  getSchedule(): Promise<DailyClickState>
+  saveSchedule(settings: DailyClickSettings): Promise<DailyClickChange>
+  disableSchedule(): Promise<DailyClickChange>
   onState(listener: (state: ClickerState) => void): () => void
   onClick(listener: (record: ClickRecord) => void): () => void
+  onSchedule(listener: (state: DailyClickState) => void): () => void
 }
 
 export const clickerChannels = {
@@ -32,7 +50,11 @@ export const clickerChannels = {
   getHistory: 'auto-clicker:get-history',
   start: 'auto-clicker:start',
   state: 'auto-clicker:state',
-  clicked: 'auto-clicker:clicked'
+  clicked: 'auto-clicker:clicked',
+  getSchedule: 'auto-clicker:get-schedule',
+  saveSchedule: 'auto-clicker:save-schedule',
+  disableSchedule: 'auto-clicker:disable-schedule',
+  schedule: 'auto-clicker:schedule'
 } as const
 
 export function validateSettings(settings: ClickSettings): string | undefined {
