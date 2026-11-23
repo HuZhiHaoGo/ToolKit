@@ -1,0 +1,71 @@
+:root {
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #172641;
+  background: #f3f5f8;
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+* { box-sizing: border-box; }
+
+body, p { margin: 0; }
+
+input, button { font: inherit; }
+
+input:focus-visible, button:focus-visible {
+  outline: 2px solid #245cd4;
+  outline-offset: 2px;
+}
+
+.toolkit {
+  display: grid;
+  grid-template-columns: clamp(145px, 24%, 190px) minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.sidebar {
+  padding: 23px 12px;
+  border-right: 1px solid #dce3ed;
+  background: #fff;
+}
+
+.toolkit-brand {
+  margin: 0 8px 22px;
+  color: #245cd4;
+  font-size: 18px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.toolkit-brand span {
+  color: #475672;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sidebar nav {
+  display: grid;
+  gap: 4px;
+}
+
+.tool-link {
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #344764;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tool-link:hover { background: #f0f3f8; }
+
+.tool-link[aria-current='page'] {
+  background: #e7efff;
+  color: #1f51bf;
+  font-weight: 650;
+}
+
+.workspace { padding: 27px clamp(16px, 4vw, 32px); }

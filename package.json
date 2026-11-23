@@ -1,0 +1,49 @@
+{
+  "name": "desktop-toolkit",
+  "productName": "ToolKit",
+  "description": "Windows 工具箱，内置自动点击工具。",
+  "version": "0.1.0",
+  "private": true,
+  "main": "out/main/index.js",
+  "engines": {
+    "node": "24.13.0"
+  },
+  "scripts": {
+    "dev": "node scripts/build-native.mjs && electron-vite dev",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && electron-vite build && node scripts/build-native.mjs",
+    "start": "electron .",
+    "package:win": "npm run build && electron-builder --win --x64 --publish never"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "~24.13.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0",
+    "electron-vite": "^5.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.0"
+  },
+  "build": {
+    "appId": "local.desktop-toolkit",
+    "directories": {
+      "output": "release"
+    },
+    "files": ["out/main/**", "out/preload/**", "out/renderer/**"],
+    "asarUnpack": ["out/main/chunks/*.ico"],
+    "extraResources": [
+      { "from": "out/native/AutoClicker.exe", "to": "AutoClicker.exe" }
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "logo/银灰色工具箱图标.png",
+      "artifactName": "ToolKit-${version}-win-${arch}-portable.${ext}"
+    }
+  }
+}
