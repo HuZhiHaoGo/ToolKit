@@ -29,7 +29,8 @@ internal static class AutoClicker
     private const int MouseInjected = 0x01;
     private const int KeyInjected = 0x10;
     private const int MouseTolerance = 50;
-    private const uint ControlReleaseCheckMilliseconds = 50;
+    private const uint InputCheckMilliseconds = 50;
+    private const long HookRefreshMilliseconds = 60000;
     private const uint Move = 0x0001;
     private const uint LeftDown = 0x0002;
     private const uint LeftUp = 0x0004;
@@ -40,31 +41,25 @@ internal static class AutoClicker
     private static readonly HookCallback MouseCallback = OnMouse;
     private static readonly HookCallback KeyboardCallback = OnKeyboard;
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
+    private static IntPtr mouseHook;
+    private static IntPtr keyboardHook;
+    private static long refreshHooksAt;
+    private static UIntPtr inputTimer;
     private static UIntPtr timer;
     private static int intervalMilliseconds;
     private static long nextClickAt;
     private static int heldControls;
-    private static bool checkingControlRelease;
+    private static bool mouseExitArmed;
     private static Point target;
-    private static Point mouseOrigin;
-    private static bool firstClickFinished;
+    private static Point? injectedPosition;
     private static bool interrupted;
 
     private static int Main()
     {
-        IntPtr mouseHook = IntPtr.Zero;
-        IntPtr keyboardHook = IntPtr.Zero;
-
         try
         {
             // Use physical coordinates even on screens with different scale factors.
             if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) ThrowWin32Error();
-
-            IntPtr module = GetModuleHandle(null);
-            mouseHook = SetWindowsHookEx(14, MouseCallback, module, 0);
-            if (mouseHook == IntPtr.Zero) ThrowWin32Error();
-            keyboardHook = SetWindowsHookEx(13, KeyboardCallback, module, 0);
-            if (keyboardHook == IntPtr.Zero) ThrowWin32Error();
 
             Message message;
             uint threadId = GetCurrentThreadId();
@@ -77,8 +72,12 @@ internal static class AutoClicker
             {
                 if (interrupted) break;
 
-                if (message.Id == StartMessage) StartClicking();
-                if (message.Id == TimerMessage && timer != UIntPtr.Zero && message.WParam == timer) RunDueClick();
+                if (message.Id == StartMessage) HandleCommand();
+                if (message.Id == TimerMessage)
+                {
+                    if (timer != UIntPtr.Zero && message.WParam == timer) RunDueClick();
+                    else if (inputTimer != UIntPtr.Zero && message.WParam == inputTimer) CheckInput();
+                }
             }
 
             if (result < 0) ThrowWin32Error();
@@ -93,8 +92,7 @@ internal static class AutoClicker
         finally
         {
             StopTimer();
-            if (keyboardHook != IntPtr.Zero) UnhookWindowsHookEx(keyboardHook);
-            if (mouseHook != IntPtr.Zero) UnhookWindowsHookEx(mouseHook);
+            StopInputMonitor();
         }
     }
 
@@ -115,10 +113,16 @@ internal static class AutoClicker
         }
     }
 
-    private static void StartClicking()
+    private static void HandleCommand()
     {
         string command;
-        if (!Commands.TryDequeue(out command) || intervalMilliseconds != 0) return;
+        if (!Commands.TryDequeue(out command)) return;
+        if (command == "stop")
+        {
+            StopClicking("stopped");
+            return;
+        }
+        if (intervalMilliseconds != 0) return;
 
         string[] args = command.Split(' ');
         int seconds;
@@ -138,12 +142,23 @@ internal static class AutoClicker
         }
 
         target = position;
+        if (!RefreshHooks())
+        {
+            StopClicking("monitor-failed");
+            return;
+        }
+        inputTimer = SetTimer(IntPtr.Zero, UIntPtr.Zero, InputCheckMilliseconds, IntPtr.Zero);
+        if (inputTimer == UIntPtr.Zero)
+        {
+            StopClicking("timer-failed");
+            return;
+        }
         intervalMilliseconds = seconds * 1000;
-        firstClickFinished = false;
-        heldControls = ReadHeldControls();
-        checkingControlRelease = false;
-        if (heldControls == 0 && !ScheduleNextClick()) return;
-        Console.WriteLine("started");
+        mouseExitArmed = false;
+        heldControls = 0;
+        int controls = ReadHeldControls();
+        if (controls != 0) PauseForControl(controls);
+        else ScheduleNextClick();
     }
 
     private static bool ParseInt(string value, out int result)
@@ -151,10 +166,15 @@ internal static class AutoClicker
         return int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out result);
     }
 
-    private static bool ScheduleNextClick()
+    private static void ScheduleNextClick(bool resumed = false)
     {
         nextClickAt = Clock.ElapsedMilliseconds + intervalMilliseconds;
-        return StartTimer((uint)intervalMilliseconds);
+        if (StartTimer((uint)intervalMilliseconds))
+        {
+            long due = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + nextClickAt - Clock.ElapsedMilliseconds;
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "active {0} {1}{2}",
+                mouseExitArmed ? "repeat" : "first", due, resumed ? " resumed" : ""));
+        }
     }
 
     private static bool StartTimer(uint delay)
@@ -166,10 +186,72 @@ internal static class AutoClicker
         return false;
     }
 
+    // Windows can silently remove a timed-out low-level hook. Install replacements
+    // before releasing the old handles so the input stream stays covered.
+    private static bool RefreshHooks()
+    {
+        IntPtr module = GetModuleHandle(null);
+        IntPtr mouse = SetWindowsHookEx(14, MouseCallback, module, 0);
+        if (mouse == IntPtr.Zero) return false;
+        IntPtr keyboard = SetWindowsHookEx(13, KeyboardCallback, module, 0);
+        if (keyboard == IntPtr.Zero)
+        {
+            UnhookWindowsHookEx(mouse);
+            return false;
+        }
+        if (mouseHook != IntPtr.Zero) UnhookWindowsHookEx(mouseHook);
+        if (keyboardHook != IntPtr.Zero) UnhookWindowsHookEx(keyboardHook);
+        mouseHook = mouse;
+        keyboardHook = keyboard;
+        refreshHooksAt = Clock.ElapsedMilliseconds + HookRefreshMilliseconds;
+        return true;
+    }
+
+    private static void StopInputMonitor()
+    {
+        if (inputTimer != UIntPtr.Zero) KillTimer(IntPtr.Zero, inputTimer);
+        if (mouseHook != IntPtr.Zero) UnhookWindowsHookEx(mouseHook);
+        if (keyboardHook != IntPtr.Zero) UnhookWindowsHookEx(keyboardHook);
+        inputTimer = UIntPtr.Zero;
+        mouseHook = IntPtr.Zero;
+        keyboardHook = IntPtr.Zero;
+    }
+
+    private static bool CheckInput()
+    {
+        if (Clock.ElapsedMilliseconds >= refreshHooksAt && !RefreshHooks())
+        {
+            StopClicking("monitor-failed");
+            return false;
+        }
+        int controls = ReadHeldControls();
+        if (controls != 0)
+        {
+            PauseForControl(controls);
+            return false;
+        }
+        if (heldControls != 0)
+        {
+            ResumeAfterControl();
+            return false;
+        }
+
+        // Also sample the physical cursor when the mouse hook stops delivering events.
+        Point cursor;
+        if (mouseExitArmed && GetPhysicalCursorPos(out cursor))
+        {
+            // A known software-generated move is not manual input.
+            bool injected = injectedPosition.HasValue && injectedPosition.Value.X == cursor.X &&
+                injectedPosition.Value.Y == cursor.Y;
+            if (!injected && IsOutsideTolerance(cursor.X, cursor.Y)) Interrupt();
+        }
+        return !interrupted;
+    }
+
     private static void RunDueClick()
     {
         StopTimer();
-        if (PauseForSystemControl()) return;
+        if (!CheckInput()) return;
 
         long remaining = nextClickAt - Clock.ElapsedMilliseconds;
         // Windows can still deliver a queued timer message after it was cancelled.
@@ -203,8 +285,7 @@ internal static class AutoClicker
         uint sent = SendInput((uint)sequence.Length, sequence, inputSize);
         if (sent == sequence.Length)
         {
-            mouseOrigin = target;
-            firstClickFinished = true;
+            mouseExitArmed = true;
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "clicked {0} {1} {2}",
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), target.X, target.Y));
             return;
@@ -253,31 +334,42 @@ internal static class AutoClicker
     private static IntPtr OnMouse(int code, IntPtr message, IntPtr data)
     {
         // MSLLHOOKSTRUCT flags follow POINT and mouseData.
-        if (code == 0 && intervalMilliseconds != 0 && firstClickFinished &&
-            (Marshal.ReadInt32(data, 12) & MouseInjected) == 0)
+        if (code == 0 && intervalMilliseconds != 0)
         {
-            switch (message.ToInt32())
+            Point position = new Point { X = Marshal.ReadInt32(data, 0), Y = Marshal.ReadInt32(data, 4) };
+            if ((Marshal.ReadInt32(data, 12) & MouseInjected) == 0)
             {
-                case MouseMove:
-                    if (IsOutsideTolerance(Marshal.ReadInt32(data, 0), Marshal.ReadInt32(data, 4)) && !PauseForSystemControl())
-                        Interrupt();
-                    break;
-                case LeftButtonDown:
-                case RightButtonDown:
-                case MiddleButtonDown:
-                case ExtraButtonDown:
-                    if (!PauseForSystemControl()) Interrupt();
-                    break;
+                injectedPosition = null;
+                HandleMouse(message.ToInt32(), position);
             }
+            else if (message.ToInt32() == MouseMove) injectedPosition = position;
         }
 
         return CallNextHookEx(IntPtr.Zero, code, message, data);
     }
 
+    private static void HandleMouse(int message, Point position)
+    {
+        int controls = ReadHeldControls();
+        if (controls != 0)
+        {
+            PauseForControl(controls);
+            return;
+        }
+        if (heldControls != 0) ResumeAfterControl();
+        if (!mouseExitArmed) return;
+        if (message == MouseMove)
+        {
+            if (IsOutsideTolerance(position.X, position.Y)) Interrupt();
+        }
+        else if (message == LeftButtonDown || message == RightButtonDown ||
+            message == MiddleButtonDown || message == ExtraButtonDown) Interrupt();
+    }
+
     private static bool IsOutsideTolerance(int x, int y)
     {
-        long dx = Math.Abs((long)x - mouseOrigin.X);
-        long dy = Math.Abs((long)y - mouseOrigin.Y);
+        long dx = Math.Abs((long)x - target.X);
+        long dy = Math.Abs((long)y - target.Y);
         return dx > MouseTolerance || dy > MouseTolerance || dx * dx + dy * dy > MouseTolerance * MouseTolerance;
     }
 
@@ -306,11 +398,9 @@ internal static class AutoClicker
         if (pressed)
         {
             // Ctrl can be synthesized by Windows or by keyboard remapping software.
-            checkingControlRelease = false;
-            heldControls |= control;
-            StopTimer();
+            PauseForControl(heldControls | control);
         }
-        else if ((message == KeyUp || message == SystemKeyUp) && ((heldControls & control) != 0 || checkingControlRelease))
+        else if ((message == KeyUp || message == SystemKeyUp) && (heldControls & control) != 0)
         {
             heldControls &= ~control;
             if (heldControls == 0 && !interrupted) ResumeAfterControl();
@@ -323,34 +413,25 @@ internal static class AutoClicker
             (GetAsyncKeyState(RightControlKey) < 0 ? RightControl : 0);
     }
 
-    private static bool PauseForSystemControl()
+    private static void PauseForControl(int controls)
     {
-        if (heldControls != 0) return true;
-
-        // Check outside the keyboard callback, where the key state can already reflect the event.
-        if (ReadHeldControls() != 0)
+        bool enteringPause = heldControls == 0;
+        if (enteringPause)
         {
-            if (!checkingControlRelease || timer == UIntPtr.Zero)
-            {
-                checkingControlRelease = true;
-                StopTimer();
-                StartTimer(ControlReleaseCheckMilliseconds);
-            }
-            return true;
+            StopTimer();
+            mouseExitArmed = false;
         }
-
-        if (!checkingControlRelease) return false;
-        ResumeAfterControl();
-        return true;
+        heldControls = controls;
+        if (enteringPause) Console.WriteLine("active paused");
     }
 
     private static void ResumeAfterControl()
     {
-        checkingControlRelease = false;
+        heldControls = 0;
         StopTimer();
-        Point cursor;
-        if (GetPhysicalCursorPos(out cursor)) mouseOrigin = cursor;
-        ScheduleNextClick();
+        // Only a successful click ends the grace period, including after a missed key-up.
+        mouseExitArmed = false;
+        ScheduleNextClick(true);
     }
 
     private static void Interrupt()
@@ -364,6 +445,10 @@ internal static class AutoClicker
     {
         StopTimer();
         intervalMilliseconds = 0;
+        StopInputMonitor();
+        heldControls = 0;
+        mouseExitArmed = false;
+        injectedPosition = null;
         Console.WriteLine(reason);
     }
 

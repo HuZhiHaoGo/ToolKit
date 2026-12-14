@@ -41,7 +41,7 @@ export function ClickHistory() {
       </header>
       {loadFailed && <p className="error" role="alert">无法读取已有记录。</p>}
       {records.length === 0 ? (
-        <p className="click-history-empty">暂无自动点击记录</p>
+        <p className="click-history-empty">暂无点击记录</p>
       ) : (
         <table aria-labelledby="click-history-title">
           <thead>

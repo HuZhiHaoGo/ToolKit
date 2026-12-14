@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { defaultClickSettings, validateSettings, type ClickerState, type DailyClickChange, type DailyClickState } from '../../../shared/auto-clicker'
+import { defaultClickSettings, runningDescription, validateSettings, type ClickerState, type DailyClickChange, type DailyClickState } from '../../../shared/auto-clicker'
+import { SchedulePreview } from './SchedulePreview'
 import { ClickHistory } from './ClickHistory'
 import { FeatureGuide } from '../components/FeatureGuide'
 import './auto-clicker.css'
@@ -8,7 +9,8 @@ const stateLabels = {
   loading: '正在初始化…',
   idle: '开始',
   starting: '正在启动…',
-  running: '自动点击中',
+  running: '滴答运行中',
+  stopping: '正在停止…',
   error: '无法启动'
 }
 
@@ -45,7 +47,7 @@ export function AutoClicker() {
     void window.autoClicker.getState().then((initial) => {
       if (active && !receivedUpdate) setState(initial)
     }).catch(() => {
-      if (active && !receivedUpdate) setState({ status: 'error', message: '无法连接自动点击服务，请重新打开工具箱。' })
+      if (active && !receivedUpdate) setState({ status: 'error', message: '无法连接滴答服务，请重新打开工具箱。' })
     })
     return () => {
       active = false
@@ -128,29 +130,36 @@ export function AutoClicker() {
     try {
       await window.autoClicker.start(settings)
     } catch {
-      setFormError('无法启动自动点击，请重试。')
+      setFormError('无法启动滴答，请重试。')
     }
   }
 
-  const busy = state.status === 'starting' || state.status === 'running' || changingSchedule || !schedule
+  const busy = state.status === 'starting' || state.status === 'running' || state.status === 'stopping' || changingSchedule || !schedule
   const error = formError ?? ('message' in state ? state.message : undefined)
   const buttonLabel = state.status !== 'idle' ? stateLabels[state.status]
     : changingSchedule ? '正在保存…' : mode === 'immediate' ? '开始' : schedule?.enabled ? '更新每日定时' : '启用每日定时'
   const timeParts = time.split(':')
+  const saved = schedule?.settings
+  const savedRun = schedule?.enabled && saved?.time === time && saved.click.intervalSeconds === Number(interval)
+    && x !== '' && y !== '' && saved.click.x === Number(x) && saved.click.y === Number(y) ? schedule.nextRunAt : null
 
   return (
     <section className="tool" aria-labelledby="auto-clicker-title">
       <header className="feature-heading">
         <div>
-          <h1 id="auto-clicker-title">自动点击</h1>
+          <h1 id="auto-clicker-title">滴答</h1>
           <p>按设定间隔，在指定屏幕坐标执行鼠标左键单击。</p>
         </div>
-        <FeatureGuide steps={[
-          '立即点击会在按下「开始」后启动；定时点击在指定的本地时间启动，两种模式都等满一个间隔才第一次点击。',
-          '启用每日定时后，待命期间可以照常使用键鼠。ToolKit 运行时会在提前 1 分钟、提前 30 秒和到点时发出提醒。当天执行过后，也可以改为更晚的时间再启动。',
-          '任务启动后窗口隐藏到通知区域。首次点击后，移动超过 50 像素或手动点击会退出工具箱。运行中按下 Ctrl 以外的键也会退出。',
-          '按住 Ctrl 可暂停，期间可以操作鼠标或点托盘图标查看记录；松开后重新计时。'
-        ]} />
+        <div className="clicker-heading-actions">
+          <button type="button" className="clicker-lock" onClick={() => void window.autoClicker.lock()}>锁定</button>
+          <FeatureGuide steps={[
+            '立即点击会在按下「开始」后启动；定时点击在指定的本地时间启动，两种模式都等满一个间隔才第一次点击。',
+            '启用每日定时后，待命期间可以照常使用键鼠。ToolKit 运行时会在提前 1 分钟、提前 30 秒和到点时发出提醒。当天执行过后，也可以改为更晚的时间再启动。',
+            '任务启动后窗口隐藏到通知区域。首次点击前可自由移动和点击鼠标。之后鼠标偏离落点超过 50 像素或手动点击会退出工具箱。',
+            '按住 Ctrl 暂停。松开最后一个 Ctrl 后重新计时，下次自动点击前可自由移动和点击鼠标。运行期间按下 Ctrl 以外的键会退出工具箱。',
+            '按住 Ctrl 可从托盘菜单停止点击。若要返回滴答查看记录，请按住 Ctrl，用鼠标点击屏幕数字键盘登录。'
+          ]} />
+        </div>
       </header>
       <form className="tool-panel" onSubmit={start} noValidate>
         <fieldset disabled={busy}>
@@ -212,12 +221,19 @@ export function AutoClicker() {
         </fieldset>
 
         <div className="tool-actions">
-          <button type="submit" disabled={busy || state.status !== 'idle'} aria-live="polite">
-            {buttonLabel}
-          </button>
+          {state.status === 'running' ? (
+            <button type="button" onClick={() => void window.autoClicker.stop().catch(() => setFormError('无法停止点击，请重试。'))}>
+              停止本次点击
+            </button>
+          ) : (
+            <button type="submit" disabled={busy || state.status !== 'idle'} aria-live="polite">{buttonLabel}</button>
+          )}
+          {state.status === 'running' && <p role="status">{runningDescription(state)}</p>}
+          {mode === 'scheduled' && <SchedulePreview time={time} interval={Number(interval)} savedRun={savedRun} />}
         </div>
         {error && <p className="error" role="alert">{error}</p>}
         {schedule?.message && <p className="error" role="status">{schedule.message}</p>}
+        {schedule?.lastResult && <p className="field-hint" role="status">最近定时任务 · {schedule.lastResult}</p>}
         {schedule?.enabled && schedule.settings && schedule.nextRunAt !== null && (
           <div className="schedule-status">
             <div>

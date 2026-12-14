@@ -1,0 +1,51 @@
+.clicker-login {
+  display: grid;
+  place-items: center;
+  min-height: calc(100vh - 160px);
+}
+
+.clicker-login .tool-panel {
+  width: min(100%, 370px);
+  padding: clamp(20px, 4vw, 32px);
+}
+
+.login-symbol {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin: 0 auto;
+  border-radius: 16px;
+  background: #e7efff;
+  color: #245cd4;
+}
+
+.clicker-login h1 { margin: 12px 0 4px; font-size: 24px; text-align: center; }
+#login-hint { margin-bottom: 22px; color: #51627c; text-align: center; }
+.clicker-login input { display: block; width: 100%; margin-top: 7px; height: 41px; }
+.clicker-login input[aria-invalid='true'] { border-color: #ad2525; }
+.login-keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 12px; }
+.login-keypad button, .clicker-lock {
+  border: 1px solid #cbd7e8;
+  border-radius: 7px;
+  padding: 6px 10px;
+  background: white;
+  color: #344764;
+  cursor: pointer;
+}
+.login-keypad button:hover, .clicker-lock:hover { background: #edf4ff; color: #1f51bf; }
+.login-submit {
+  width: 100%;
+  margin-top: 20px;
+  padding: 10px;
+  border: 0;
+  border-radius: 7px;
+  background: #245cd4;
+  color: white;
+  font-weight: 600;
+  cursor: pointer;
+}
+.login-submit:hover:enabled { background: #1e4fb8; }
+.login-submit:disabled { background: #e5ebf8; color: #475e89; cursor: default; }
+.clicker-heading-actions { display: flex; align-items: center; gap: 10px; }
+.clicker-lock { padding-block: 5px; }

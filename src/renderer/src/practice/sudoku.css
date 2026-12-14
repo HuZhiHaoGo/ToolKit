@@ -1,0 +1,96 @@
+.sudoku { container-type: inline-size; }
+
+.sudoku-next {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #475672;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sudoku-progress { min-height: 1.5em; }
+.sudoku-conflict-count { color: #a62333; }
+.sudoku > [role='alert'] { margin-top: 10px; }
+
+.sudoku-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 136px;
+  align-items: start;
+  gap: 16px;
+  max-width: 572px;
+  margin-inline: auto;
+}
+
+.sudoku-board {
+  display: grid;
+  grid-template-rows: repeat(9, minmax(0, 1fr));
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 2px solid #546984;
+  border-radius: 7px;
+  background: #fff;
+}
+
+.sudoku-row { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); }
+
+.practice-card .sudoku-cell {
+  display: grid;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-inline-end: 1px solid #cbd7e8;
+  border-block-end: 1px solid #cbd7e8;
+  border-radius: 0;
+  background: #fff;
+  color: #1f51bf;
+  font-size: clamp(16px, 4.4cqi, 25px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  scroll-margin-block-start: 85px;
+}
+
+.practice-card .sudoku-cell:nth-child(3n) { border-inline-end: 2px solid #546984; }
+.practice-card .sudoku-cell:last-child { border-inline-end: 0; }
+.practice-card .sudoku-row:nth-child(3n) .sudoku-cell { border-block-end: 2px solid #546984; }
+.practice-card .sudoku-row:last-child .sudoku-cell { border-block-end: 0; }
+.practice-card .sudoku-cell[data-given='true'] { background: #edf1f7; color: #172641; }
+.practice-card .sudoku-cell[data-peer='true'] { background: #f0f5ff; }
+.practice-card .sudoku-cell:hover:not(:disabled) { background: #e7efff; }
+.practice-card .sudoku-cell[aria-selected='true'] { background: #dfeaff; box-shadow: inset 0 0 0 2px #245cd4; }
+.practice-card .sudoku-cell[data-conflict='true'] { background: #ffe8e9; color: #a62333; }
+.practice-card .sudoku-cell:focus-visible { outline-offset: -3px; }
+
+.sudoku-notes {
+  display: grid;
+  grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 2px;
+  color: #475672;
+  font-size: clamp(8px, 2.2cqi, 11px);
+  text-align: center;
+}
+
+.sudoku-tools { display: grid; gap: 12px; }
+.practice-card .sudoku-cell[data-hint-region='true'] { background-color: #fff1cb; }
+.practice-card .sudoku-cell[data-hint-target='true'] { box-shadow: inset 0 0 0 3px #946718; }
+.sudoku-hint-text { margin-top: 12px; padding: 9px 12px; border-radius: 7px; background: #fff4d9; color: #674918; }
+
+.sudoku-number-pad, .sudoku-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.practice-card .sudoku-tools button { min-width: 0; padding-inline: 2px; }
+.practice-card .sudoku-tools button[aria-pressed='true'] { border-color: #9fb9f2; background: #e7efff; color: #1f51bf; }
+
+@container (max-width: 460px) {
+  .sudoku-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; max-width: 420px; }
+  .sudoku-number-pad { grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; }
+}

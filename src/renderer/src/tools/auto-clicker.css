@@ -136,6 +136,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+.schedule-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: #475672;
+}
+.schedule-preview li { display: grid; }
+.schedule-preview time { color: #233c64; font-variant-numeric: tabular-nums; font-weight: 600; }
+.schedule-preview li + li { border-inline-start: 1px solid #dce3ed; padding-inline-start: 10px; }
+
 .click-history { margin-top: 16px; }
 
 .click-history-heading {

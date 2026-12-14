@@ -5,7 +5,7 @@
 
 .toolkit:has(.subnet-tool) :is(.sidebar, .workspace) { overflow: auto; }
 .subnet-tool { display: flex; flex-direction: column; max-block-size: 100%; }
-.subnet-tool > :is(.feature-heading, form) { flex: none; }
+.subnet-tool > :is(.feature-heading, .subnet-input) { flex: none; }
 
 .subnet-controls, .subnet-result-heading, .subnet-filters {
   display: flex;
@@ -46,6 +46,24 @@
 .subnet-table td, .subnet-table th { padding: 6px 7px; border-bottom: 1px solid #e1e8f2; text-align: left; }
 .subnet-table th { position: sticky; top: 0; background: #f3f6fb; }
 .subnet-table td:first-child { font-family: Consolas, monospace; white-space: nowrap; }
+
+.fixed-editor { margin-top: 12px; font-size: 13px; }
+.fixed-editor summary { cursor: pointer; color: #344764; }
+.fixed-editor .subnet-controls { align-items: end; }
+.fixed-editor label { flex: 1 1 130px; }
+.fixed-editor input { display: block; width: 100%; margin-top: 4px; }
+.fixed-editor ul { padding: 0; margin: 10px 0 0; list-style: none; max-height: 11rem; overflow: auto; }
+.fixed-editor li { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.fixed-editor li span { flex: 1; overflow-wrap: anywhere; }
+.fixed-editor li button, .subnet-table .subnet-ip {
+  padding: 2px 0; border: 0; background: transparent; color: #2456af; cursor: pointer;
+}
+.subnet-table .subnet-ip { font: inherit; }
+.subnet-table small { display: block; font-size: 12px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+.subnet-change.newlyOccupied { color: #195c48; }
+.subnet-change.noLongerResponding { color: #8b4e12; }
+.subnet-baseline { margin-bottom: 8px; font-size: 12px; color: #475672; }
+.subnet-filters button:disabled { opacity: .6; cursor: default; }
 
 @media (max-height: 600px) {
   .workspace:has(.subnet-tool) { padding-block: 16px; }

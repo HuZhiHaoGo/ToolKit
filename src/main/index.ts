@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, Tray, type IpcMainInvokeEvent } from 'electron'
-import { clickerChannels, type ClickerState, type ClickSettings, type DailyClickState } from '../shared/auto-clicker'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, powerMonitor, Tray, type IpcMainInvokeEvent } from 'electron'
+import { clickerChannels, clockTime, runningDescription, type ClickerState, type ClickSettings, type DailyClickState } from '../shared/auto-clicker'
 import { subnetScanChannels } from '../shared/subnet-scan'
 import { toolkitChannels } from '../shared/toolkit'
 import { AutoClicker } from './auto-clicker'
@@ -10,14 +11,17 @@ import toolkitIcon from '../../logo/银灰色工具箱图标.ico?asset&asarUnpac
 
 let window: BrowserWindow | null = null
 let tray: Tray | undefined
+let trayCanStop: boolean | undefined
 let scheduler: DailyClickScheduler
 let scheduledStartPending = false
 let hiddenForClick = false
 let hiddenForTray = false
+let clickerUnlocked = false
+const clickerPasswordHash = '5d754c69c6f2047200350a5ada5526e4d0023a3ae1aef2e655b971fa03dec767'
 const subnetScanner = new SubnetScanner()
 
 const clicker = new AutoClicker(onClickerState, () => app.quit(), (record) => {
-  if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+  if (clickerUnlocked && window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
     window.webContents.send(clickerChannels.clicked, record)
   }
 })
@@ -33,26 +37,37 @@ function showWindow(): void {
 function removeTray(): void {
   tray?.destroy()
   tray = undefined
+  trayCanStop = undefined
 }
 
 function syncTray(): Tray | undefined {
   const running = clicker.state.status === 'running'
   const waiting = scheduler?.state.enabled
-  if (!running && !waiting && !hiddenForTray) {
+  if (!running && clicker.state.status !== 'stopping' && !waiting && !hiddenForTray) {
     removeTray()
     return
   }
   try {
     if (!tray) {
       tray = new Tray(nativeImage.createFromPath(toolkitIcon))
-      tray.setContextMenu(Menu.buildFromTemplate([
-        { label: '打开工具箱', click: showWindow },
-        { label: '退出工具箱', click: () => app.quit() }
-      ]))
       tray.on('click', showWindow)
       tray.on('balloon-click', showWindow)
     }
-    tray.setToolTip(running ? 'ToolKit · 自动点击中' : waiting ? 'ToolKit · 定时点击待命' : 'ToolKit')
+    if (trayCanStop !== running) {
+      tray.setContextMenu(Menu.buildFromTemplate([
+        { label: '打开工具箱', click: showWindow },
+        { label: '停止本次点击', visible: running, click: () => clicker.stop() },
+        { label: '退出工具箱', click: () => app.quit() }
+      ]))
+      trayCanStop = running
+    }
+    const nextRun = scheduler?.state.nextRunAt
+    const state = clicker.state
+    const description = state.status === 'running' ? runningDescription(state)
+      : state.status === 'stopping' ? '正在停止点击'
+      : state.status === 'starting' ? '正在启动点击'
+      : waiting && nextRun ? `等待定时启动 · ${new Date(nextRun).toLocaleDateString('zh-CN')} ${clockTime.format(nextRun)}` : ''
+    tray.setToolTip(description ? `ToolKit · 滴答 · ${description}` : 'ToolKit')
     return tray
   } catch (error) {
     removeTray()
@@ -70,14 +85,15 @@ function notify(message: string, title = 'ToolKit'): void {
 
 function onScheduleState(state: DailyClickState): void {
   syncTray()
-  if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+  if (clickerUnlocked && window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
     window.webContents.send(clickerChannels.schedule, state)
   }
 }
 
 function startScheduledClick(settings: ClickSettings): void {
   if (clicker.state.status !== 'idle') {
-    notify('自动点击正在运行或尚未就绪。', '定时点击未启动')
+    scheduler.reportResult('未启动，滴答正在运行或尚未就绪。')
+    notify('滴答正在运行或尚未就绪。', '定时点击未启动')
     return
   }
   scheduledStartPending = true
@@ -87,8 +103,9 @@ function startScheduledClick(settings: ClickSettings): void {
 function onClickerState(state: ClickerState): void {
   const activeTray = syncTray()
   if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
-    window.webContents.send(clickerChannels.state, state)
-    if (state.status === 'running' && activeTray) {
+    if (clickerUnlocked) window.webContents.send(clickerChannels.state, state)
+    else if (state.status === 'starting' || state.status === 'idle' || state.status === 'error') lockClicker()
+    if (state.status === 'running' && activeTray && !hiddenForClick) {
       hiddenForClick = true
       window.hide()
     } else if (hiddenForClick && (state.status === 'idle' || state.status === 'error')) {
@@ -98,6 +115,7 @@ function onClickerState(state: ClickerState): void {
   }
   if (scheduledStartPending && state.status !== 'starting') {
     scheduledStartPending = false
+    scheduler.reportResult(state.status === 'running' ? '已启动' : ('message' in state && state.message) || '启动失败')
     if (state.status === 'running') notify('要去吃饭咯！')
     else notify(('message' in state && state.message) || 'Windows 输入组件未能启动。', '定时点击未启动')
   }
@@ -108,6 +126,19 @@ function checkSender(event: IpcMainInvokeEvent): BrowserWindow {
     throw new Error('Unexpected ToolKit IPC sender')
   }
   return window
+}
+
+function lockClicker(): void {
+  clickerUnlocked = false
+  if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return
+  // Only disclose whether keyboard input would stop the running task.
+  const { status } = clicker.state
+  window.webContents.send(clickerChannels.locked, status === 'running' || status === 'starting')
+}
+
+function requireClickerAccess(event: IpcMainInvokeEvent): void {
+  checkSender(event)
+  if (!clickerUnlocked) throw new Error('滴答已锁定，请先登录。')
 }
 
 function nativeExecutable(name: string): string {
@@ -142,6 +173,8 @@ async function createWindow(): Promise<void> {
     else mainWindow.show()
   })
   mainWindow.on('closed', () => { window = null })
+  mainWindow.on('hide', lockClicker)
+  mainWindow.webContents.on('did-start-loading', () => { clickerUnlocked = false })
   mainWindow.webContents.on('render-process-gone', () => app.quit())
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault())
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -156,6 +189,7 @@ async function createWindow(): Promise<void> {
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
+  app.on('second-instance', showWindow)
   app.on('before-quit', () => {
     scheduler?.close()
     clicker.close()
@@ -173,28 +207,44 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.hide()
     return true
   })
-  ipcMain.handle(clickerChannels.getState, (event) => {
+  ipcMain.handle(clickerChannels.unlock, (event, password: unknown) => {
+    const mainWindow = checkSender(event)
+    if (!mainWindow.isVisible() || typeof password !== 'string' || password.length > 64) return false
+    const hash = createHash('sha256').update('ToolKit:clicker:' + password).digest('hex')
+    if (hash !== clickerPasswordHash) return false
+    clickerUnlocked = true
+    return true
+  })
+  ipcMain.handle(clickerChannels.lock, (event) => {
     checkSender(event)
+    lockClicker()
+  })
+  ipcMain.handle(clickerChannels.getState, (event) => {
+    requireClickerAccess(event)
     return clicker.state
   })
   ipcMain.handle(clickerChannels.getHistory, (event) => {
-    checkSender(event)
+    requireClickerAccess(event)
     return clicker.history
   })
   ipcMain.handle(clickerChannels.start, (event, settings: unknown) => {
-    checkSender(event)
+    requireClickerAccess(event)
     clicker.start(settings)
   })
+  ipcMain.handle(clickerChannels.stop, (event) => {
+    requireClickerAccess(event)
+    clicker.stop()
+  })
   ipcMain.handle(clickerChannels.getSchedule, (event) => {
-    checkSender(event)
+    requireClickerAccess(event)
     return scheduler.state
   })
   ipcMain.handle(clickerChannels.saveSchedule, (event, settings: unknown) => {
-    checkSender(event)
+    requireClickerAccess(event)
     return scheduler.enable(settings)
   })
   ipcMain.handle(clickerChannels.disableSchedule, (event) => {
-    checkSender(event)
+    requireClickerAccess(event)
     return scheduler.disable()
   })
   ipcMain.handle(subnetScanChannels.start, (event, input: unknown) => {
@@ -213,6 +263,20 @@ if (!app.requestSingleInstanceLock()) {
     scheduler = new DailyClickScheduler(join(app.getPath('userData'), 'daily-click.json'),
       onScheduleState, notify, startScheduledClick, (message) => notify(message, '定时点击未启动'))
     scheduler.open()
+    let locked = powerMonitor.getSystemIdleState(1) === 'locked'
+    let suspended = false
+    function syncAvailability() {
+      scheduler.setUnavailable(locked || suspended)
+      if (locked || suspended) {
+        lockClicker()
+        clicker.stop()
+      }
+    }
+    syncAvailability()
+    powerMonitor.on('lock-screen', () => { locked = true; syncAvailability() })
+    powerMonitor.on('unlock-screen', () => { locked = false; syncAvailability() })
+    powerMonitor.on('suspend', () => { suspended = true; syncAvailability() })
+    powerMonitor.on('resume', () => { suspended = false; syncAvailability() })
     await createWindow()
   }).catch((error) => {
     console.error(error)

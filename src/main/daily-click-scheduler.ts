@@ -1,8 +1,9 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { validateSettings, type ClickSettings, type DailyClickChange, type DailyClickSettings, type DailyClickState } from '../shared/auto-clicker'
+import { dailyStartOn, dailyTimeFormat, firstReminderLead, secondReminderLead, scheduleTimingError, validateSettings, type ClickSettings, type DailyClickChange, type DailyClickSettings, type DailyClickState } from '../shared/auto-clicker'
 
 type SavedSchedule = {
+  lastResult?: string
   enabled: boolean
   settings: DailyClickSettings | null
   lastTriggeredDay: string | null
@@ -10,12 +11,10 @@ type SavedSchedule = {
 }
 type Plan = { runAt: number; day: string; next: number }
 
-const format = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/
-const advanceNoticeMs = 60_000
 const eventGraceMs = 2_000
 const events = [
-  { lead: advanceNoticeMs, message: '还有 1 分钟，准备去吃饭啦！' },
-  { lead: 30_000, message: '还剩 30 秒，可以收个尾咯。' },
+  { lead: firstReminderLead, message: '还有 1 分钟，准备去吃饭啦！' },
+  { lead: secondReminderLead, message: '还剩 30 秒，可以收个尾咯。' },
   { lead: 0, message: null }
 ] as const
 
@@ -23,20 +22,11 @@ function localDay(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-function onLocalDay(day: Date, time: string): Date {
-  const [hour, minute, second] = time.split(':').map(Number)
-  return new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, minute, second)
-}
-
-function matchesTime(date: Date, time: string): boolean {
-  return [date.getHours(), date.getMinutes(), date.getSeconds()].map((part) => String(part).padStart(2, '0')).join(':') === time
-}
-
 function readSettings(value: unknown): DailyClickSettings | undefined {
   if (!value || typeof value !== 'object') return
   const input = value as Partial<DailyClickSettings>
   const time = typeof input.time === 'string' ? input.time.trim().replaceAll('：', ':') : ''
-  if (!format.test(time) || !input.click || typeof input.click !== 'object' || validateSettings(input.click)) return
+  if (!dailyTimeFormat.test(time) || !input.click || typeof input.click !== 'object' || validateSettings(input.click)) return
   const { intervalSeconds, x, y } = input.click
   return { time, click: { intervalSeconds, x, y } }
 }
@@ -45,10 +35,9 @@ function planNext(now: number, time: string, lastDay: string | null): Plan {
   const day = new Date(now)
   day.setHours(12, 0, 0, 0)
   for (;;) {
-    const candidate = onLocalDay(day, time)
-    const runAt = candidate.getTime()
-    const key = localDay(candidate)
-    if (matchesTime(candidate, time) && runAt > now && key !== lastDay) {
+    const runAt = dailyStartOn(day, time)?.getTime()
+    const key = localDay(day)
+    if (runAt !== undefined && runAt > now && key !== lastDay) {
       const next = events.findIndex((event) => runAt - event.lead >= now)
       return { runAt, day: key, next }
     }
@@ -61,6 +50,7 @@ export class DailyClickScheduler {
   private plan?: Plan
   private timer?: NodeJS.Timeout
   private message?: string
+  private unavailable = false
 
   constructor(
     private readonly file: string,
@@ -71,7 +61,23 @@ export class DailyClickScheduler {
   ) {}
 
   get state(): DailyClickState {
-    return { enabled: this.saved.enabled, settings: this.saved.settings, nextRunAt: this.plan?.runAt ?? null, message: this.message }
+    return { enabled: this.saved.enabled, settings: this.saved.settings, nextRunAt: this.plan?.runAt ?? null,
+      message: this.message, lastResult: this.saved.lastResult }
+  }
+
+  setUnavailable(value: boolean): void {
+    // Consume deadlines crossed during sleep before allowing new starts.
+    if (this.unavailable && !value && this.plan) {
+      clearTimeout(this.timer)
+      this.tick()
+    }
+    this.unavailable = value
+  }
+
+  reportResult(message: string): void {
+    this.saved = { ...this.saved, lastResult: new Date().toLocaleString('zh-CN') + ' · ' + message }
+    if (!this.write(this.saved)) this.message = '未能保存定时任务结果。'
+    this.onState(this.state)
   }
 
   open(): void {
@@ -84,12 +90,13 @@ export class DailyClickScheduler {
       const today = new Date(now)
       let triggeredTimes: string[] = []
       if (Array.isArray(data?.triggeredTimes)) {
-        triggeredTimes = data.triggeredTimes.filter((time) => typeof time === 'string' && format.test(time))
-      } else if (settings && lastTriggeredDay === localDay(today) && onLocalDay(today, settings.time).getTime() <= now) {
+        triggeredTimes = data.triggeredTimes.filter((time) => typeof time === 'string' && dailyTimeFormat.test(time))
+      } else if (settings && lastTriggeredDay === localDay(today) && (dailyStartOn(today, settings.time)?.getTime() ?? Infinity) <= now) {
         // Older settings recorded only the date. A future time may have been saved after the old run.
         triggeredTimes = [settings.time]
       }
       this.saved = {
+        lastResult: typeof data?.lastResult === 'string' ? data.lastResult : undefined,
         enabled: data?.enabled === true && settings !== null,
         settings,
         lastTriggeredDay,
@@ -106,11 +113,10 @@ export class DailyClickScheduler {
     if (!settings) return { ok: false, message: '请选择有效的启动时间，并检查点击参数。' }
 
     const now = Date.now()
-    const today = onLocalDay(new Date(now), settings.time)
-    if (!matchesTime(today, settings.time)) return { ok: false, message: '今天的本地时钟没有这个时刻，请选择其他时间。' }
-    const until = today.getTime() - now
-    if (until <= 0) return { ok: false, message: '这个时间今天已经过去，请选一个更晚的时间。' }
-    if (until < advanceNoticeMs) return { ok: false, message: '请至少预留 1 分钟，以便发出两次提前提醒。' }
+    const today = dailyStartOn(new Date(now), settings.time)
+    if (!today) return { ok: false, message: '今天的本地时钟没有这个时刻，请选择其他时间。' }
+    const message = scheduleTimingError(today.getTime(), now)
+    if (message) return { ok: false, message }
     return this.change({ ...this.saved, enabled: true, settings }, now)
   }
 
@@ -170,13 +176,22 @@ export class DailyClickScheduler {
       const deadline = plan.runAt - event.lead
       if (now < deadline) break
       plan.next++
-      if (now - deadline > eventGraceMs) continue
+      if (now - deadline > eventGraceMs || this.unavailable) {
+        if (event.message === null) {
+          const reason = this.unavailable ? '电脑已锁定或正在休眠' : '调度延迟超过 2 秒'
+          const message = settings.time + ' 的任务已跳过，' + reason + '，不会补点。'
+          this.reportResult(message)
+          this.onStartFailure(message)
+        }
+        continue
+      }
 
       if (event.message !== null) {
         this.onReminder(event.message)
       } else {
         const previousTimes = this.saved.lastTriggeredDay === plan.day ? this.saved.triggeredTimes : []
-        const committed = { ...this.saved, lastTriggeredDay: plan.day, triggeredTimes: [...previousTimes, settings.time] }
+        const committed = { ...this.saved, lastTriggeredDay: plan.day, triggeredTimes: [...previousTimes, settings.time],
+          lastResult: plan.day + ' ' + settings.time + ' · 已触发，尚未确认启动' }
         if (this.write(committed)) {
           this.saved = committed
           this.onStart(settings.click)

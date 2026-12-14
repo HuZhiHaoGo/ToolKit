@@ -21,7 +21,7 @@ export class AutoClicker {
 
   open(executable: string): void {
     if (process.platform !== 'win32') {
-      this.setState({ status: 'error', message: '自动点击目前仅支持 Windows。' })
+      this.setState({ status: 'error', message: '滴答目前仅支持 Windows。' })
       return
     }
 
@@ -57,6 +57,13 @@ export class AutoClicker {
     this.child.stdin.write(`${settings.intervalSeconds} ${settings.x} ${settings.y}\n`)
   }
 
+  stop(): void {
+    if (!this.child || (this.state.status !== 'running' && this.state.status !== 'starting')) return
+    this.setState({ status: 'stopping' })
+    this.expectReply('停止点击超时，已关闭输入组件。请重新打开工具箱。')
+    this.child.stdin.write('stop\n')
+  }
+
   close(): void {
     clearTimeout(this.deadline)
     const child = this.child
@@ -72,8 +79,8 @@ export class AutoClicker {
       case 'ready':
         this.setState({ status: 'idle' })
         break
-      case 'started':
-        this.setState({ status: 'running' })
+      case 'stopped':
+        if (this.state.status === 'stopping') this.setState({ status: 'idle' })
         break
       case 'invalid-settings':
         this.setState({ status: 'idle', message: '请检查点击间隔和坐标。' })
@@ -87,17 +94,31 @@ export class AutoClicker {
       case 'timer-failed':
         this.setState({ status: 'idle', message: 'Windows 未能启动点击计时器，请重试。' })
         break
+      case 'monitor-failed':
+        this.setState({ status: 'idle', message: '无法启用键鼠退出检测，滴答已停止本次任务，请重试。' })
+        break
       case 'manual-input':
         this.onManualInput()
         break
       default:
         if (line.startsWith('clicked ')) this.recordClick(line)
+        else if (this.state.status === 'starting' || this.state.status === 'running') {
+          if (line === 'active paused') {
+            this.setState({ status: 'running', phase: 'paused' })
+            break
+          }
+          const match = /^active (first|repeat) (\d+)( resumed)?$/.exec(line)
+          if (match && Number.isFinite(new Date(Number(match[2])).getTime())) {
+            this.setState({ status: 'running', phase: match[1] === 'first' ? 'first' : 'repeat',
+              nextClickAt: Number(match[2]), resumed: Boolean(match[3]) })
+          }
+        }
     }
   }
 
   private recordClick(line: string): void {
     const match = /^clicked (\d+) (-?\d+) (-?\d+)$/.exec(line)
-    if (!match || this.state.status !== 'running') return
+    if (!match || (this.state.status !== 'running' && this.state.status !== 'stopping')) return
 
     const [, timestampText, xText, yText] = match
     const timestamp = Number(timestampText)

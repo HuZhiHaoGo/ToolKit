@@ -9,9 +9,17 @@ const toolkit: ToolkitApi = {
 contextBridge.exposeInMainWorld('toolkit', toolkit)
 
 const autoClicker: ClickerApi = {
+  unlock: (password) => ipcRenderer.invoke(clickerChannels.unlock, password),
+  lock: () => ipcRenderer.invoke(clickerChannels.lock),
+  onLocked: (listener) => {
+    const onLocked = (_event: IpcRendererEvent, running: boolean) => listener(running)
+    ipcRenderer.on(clickerChannels.locked, onLocked)
+    return () => ipcRenderer.removeListener(clickerChannels.locked, onLocked)
+  },
   getState: () => ipcRenderer.invoke(clickerChannels.getState),
   getHistory: () => ipcRenderer.invoke(clickerChannels.getHistory),
   start: (settings) => ipcRenderer.invoke(clickerChannels.start, settings),
+  stop: () => ipcRenderer.invoke(clickerChannels.stop),
   getSchedule: () => ipcRenderer.invoke(clickerChannels.getSchedule),
   saveSchedule: (settings) => ipcRenderer.invoke(clickerChannels.saveSchedule, settings),
   disableSchedule: () => ipcRenderer.invoke(clickerChannels.disableSchedule),
